@@ -40,6 +40,7 @@ jobs:
         run: python procon_checker.py
 
       - name: Persist notification state
+        if: ${{ !cancelled() }}
         run: |
           if [ -n "$(git status --porcelain -- last_notice.json deadline_state.json)" ]; then
             git config user.name "github-actions[bot]"
