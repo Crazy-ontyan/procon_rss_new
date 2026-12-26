@@ -112,7 +112,7 @@ class NoticeTests(unittest.TestCase):
     def test_padded_and_unpadded_paths_on_jst_date(self):
         for url_path in ("/news/2026/3/27/85/", "/news/2026/03/27/85/"):
             with self.subTest(url_path=url_path):
-                now = dt.datetime(2026, 3, 26, 15, tzinfo=dt.timezone.utc)
+                now = dt.datetime(2026, 3, 26, 15, tzinfo=dt.UTC)
                 response = SimpleNamespace(text=f'<a href="{url_path}">募集要項</a>')
                 with patch.multiple(checker, WEBHOOK_URL="mock", fetch=Mock(return_value=response),
                                     load_json=Mock(return_value=None), save_json=Mock(), send_embed=Mock()):
