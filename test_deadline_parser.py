@@ -28,6 +28,27 @@ class DeadlineParserTests(unittest.TestCase):
         text = "予選応募期間\n令和9年5月18日8:30\n～\n5月25日17:00\n予選審査 6月5日\n本選10月9日"
         self.assertEqual(self.dates(text), ["2027-05-25T17:00:00+09:00"])
 
+    def test_result_date_after_a_labelled_deadline_is_not_a_deadline(self):
+        for text in (
+            "9月1日17:00締切、10月5日17:00結果発表",
+            "9月1日17:00締切（10月5日17:00結果発表）",
+            "9月1日17:00締切。10月5日17:00結果発表",
+            "9月1日17時締切日、10月5日17時結果発表",
+            "9月1日17時締切（翌年1月5日17時結果発表）",
+            "9月1日17時締切厳守（10月5日結果発表）",
+            "9月1日17時が提出期限， 10月5日17時結果発表",
+            "締切：9月1日17:00、10月5日17:00結果発表",
+            "開始：8月25日17:00 締切：9月1日17:00",
+            "公開日：8月25日17時、応募締切日：9月1日17時",
+            "開始：8月25日17時 締切（9月1日17時）",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.dates(text), ["2027-09-01T17:00:00+09:00"])
+
+    def test_each_explicit_deadline_survives_a_comma(self):
+        self.assertEqual(self.dates("9月1日17:00締切、10月5日17:00締切"),
+                         ["2027-09-01T17:00:00+09:00", "2027-10-05T17:00:00+09:00"])
+
     def test_same_month_day_only_end(self):
         self.assertEqual(self.dates("募集期間：5月18日（火）～25日（火）17時"), ["2027-05-25T17:00:00+09:00"])
 

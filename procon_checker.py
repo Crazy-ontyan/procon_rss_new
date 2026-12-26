@@ -13,6 +13,11 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
+from deadline_history import (
+    parse_timestamp,
+    update_deadline_history,
+    validate_deadline_state,
+)
 from deadline_parser import DATE_RE, JST, explicit_year, extract_deadlines, parse_date
 from procon_documents import document_text
 
@@ -136,22 +141,54 @@ def get_notices():
     return notices
 
 
-def check_latest_notice(now):
-    today = now.astimezone(JST).date()
+def saved_notice_key(link, field):
+    key = notice_key(link) if isinstance(link, str) else None
+    if not key:
+        raise ValueError(f"{NOTICE_STATE} の {field} が有効な記事URLではありません")
+    return key
+
+
+def notice_history(today):
     last = load_json(NOTICE_STATE, {}) or {}
-    links = last.get("links", []) + ([last["link"]] if "link" in last else [])
-    if last and not links and "pending" not in last:
+    links = last.get("links", [])
+    if not isinstance(links, list):
+        raise TypeError(f"{NOTICE_STATE} の links が配列ではありません")
+    if last and not links and "link" not in last and "pending" not in last:
         raise ValueError(f"{NOTICE_STATE} に記事のURLがありません")
     sent = {}
-    for link in links:
-        key = notice_key(link)
-        if not key:
-            raise ValueError(f"{NOTICE_STATE} の記事URLが不正です")
+    fields = [(f"links[{index}]", link) for index, link in enumerate(links)]
+    if "link" in last:
+        fields.append(("link", last["link"]))
+    for field, link in fields:
+        key = saved_notice_key(link, field)
         if key[0] == today:
             sent[key] = link
-    # Reattempt only known failures on the next JST day. Never backfill old articles.
-    pending = {key: item for item in last.get("pending", [])
-               if (key := notice_key(item["link"])) and key not in sent and 0 <= (today - key[0]).days <= 1}
+
+    # Validate the entire queue before expiration, de-duplication or a write.
+    queue = last.get("pending", [])
+    if not isinstance(queue, list):
+        raise TypeError(f"{NOTICE_STATE} の pending が配列ではありません")
+    pending = {}
+    for index, item in enumerate(queue):
+        field = f"pending[{index}]"
+        if not isinstance(item, dict):
+            raise TypeError(f"{NOTICE_STATE} の {field} が不正です")
+        key = saved_notice_key(item.get("link"), f"{field}.link")
+        if not isinstance(item.get("title"), str) or not item["title"].strip():
+            raise ValueError(f"{NOTICE_STATE} の {field}.title が不正です")
+        date = item.get("date")
+        if (not isinstance(date, str) or not re.fullmatch(r"\d{4}/\d{1,2}/\d{1,2}", date)
+                or tuple(map(int, date.split("/"))) != (key[0].year, key[0].month, key[0].day)):
+            raise ValueError(f"{NOTICE_STATE} の {field}.date が記事URLの日付と一致しません")
+        # Reattempt only known failures on the next JST day. Never backfill old articles.
+        if key not in sent and 0 <= (today - key[0]).days <= 1:
+            pending[key] = item
+    return last, sent, pending
+
+
+def check_latest_notice(now=None):
+    today = (now or dt.datetime.now(JST)).astimezone(JST).date()
+    last, sent, pending = notice_history(today)
     failures = []
     try:
         notices = get_notices()
@@ -239,9 +276,31 @@ def download_text(source):
     return document_text(response, source["url"])
 
 
-def collect_deadlines(now, source_years=None):
+def group_deadlines(deadlines, failed_urls):
+    # Keep the evidence for each document even when Discord gets one reminder.
+    by_due = {}
+    for item in deadlines:
+        by_due.setdefault(item["due"], []).append(item)
+
+    grouped = []
+    for due, items in sorted(by_due.items()):
+        # Prefer a working link, then the longest available context.
+        primary = max(items, key=lambda item: (item["source"] not in failed_urls, len(item["excerpt"])))
+        titles = dict.fromkeys([primary["title"], *(item["title"] for item in items)])
+        deadline = {**primary, "title": " / ".join(list(titles)[:3])}
+        if len(items) > 1:
+            deadline["sources"] = [
+                {field: item[field] for field in ("source", "title", "excerpt")} for item in items
+            ]
+        if not WEBHOOK_URL:
+            print(f"抽出日時 {due} {deadline['title']}")
+        grouped.append(deadline)
+    return grouped
+
+
+def collect_deadlines(now, source_years=None, *, previous=None):
     deadlines = []
-    complete = True
+    failed_urls = set()
     current_years = {}
     for source in discover_sources(now.year):
         try:
@@ -257,32 +316,22 @@ def collect_deadlines(now, source_years=None):
             print(f"締切候補 {len(found)}件: {source['title']}")
         except (requests.RequestException, ValueError, OSError) as error:
             print(f"資料を読み取れませんでした: {source['url']} ({error})")
-            complete = False
+            failed_urls.add(source["url"])
     if source_years is not None:
-        if complete:
-            source_years.clear()
+        # An unchanged, undated file can disappear and return in a later edition.
         source_years.update(current_years)
 
-    grouped = {}
-    for deadline in deadlines:
-        due = deadline["due"]
-        if due not in grouped:
-            grouped[due] = deadline
-            grouped[due]["titles"] = [deadline["title"]]
-            continue
-        current = grouped[due]
-        if deadline["title"] not in current["titles"]:
-            current["titles"].append(deadline["title"])
-        if len(deadline["excerpt"]) > len(current["excerpt"]):
-            current["excerpt"] = deadline["excerpt"]
-            current["source"] = deadline["source"]
-            current["titles"].remove(deadline["title"])
-            current["titles"].insert(0, deadline["title"])
-        current["title"] = " / ".join(current["titles"][:3])
-    if not WEBHOOK_URL:
-        for due, item in sorted(grouped.items()):
-            print(f"抽出日時 {due} {item['title']}")
-    return sorted(grouped.values(), key=lambda d: d["due"]), complete
+    # Only unavailable documents get a fallback. A successful, empty document
+    # or a removed link must be allowed to withdraw its old deadline immediately.
+    if failed_urls and previous:
+        for key, record in previous.items():
+            # Fresh dates use JST; older files may use UTC for the same instant.
+            due = parse_timestamp(record["due"]).isoformat()
+            for item in record.get("sources", [record]):
+                if item["source"] in failed_urls:
+                    deadlines.append({"id": key, "due": due, "source": item["source"],
+                                      "title": item["title"], "excerpt": item["excerpt"]})
+    return group_deadlines(deadlines, failed_urls), not failed_urls
 
 
 def reminder_threshold(days_left):
@@ -293,11 +342,7 @@ def reminder_threshold(days_left):
 
 
 def state_timestamp(state, key):
-    try:
-        value = dt.datetime.fromisoformat(state.get(key))
-    except (TypeError, ValueError):
-        return None
-    return value.astimezone(JST) if value.tzinfo else value.replace(tzinfo=JST)
+    return parse_timestamp(state[key]) if key in state else None
 
 
 def deadline_check_due(now, state):
@@ -316,56 +361,41 @@ def deadline_check_due(now, state):
 def refresh_deadlines(now, state):
     records = state["deadlines"]
     try:
-        deadlines, complete = collect_deadlines(now, state.setdefault("source_years", {}))
+        deadlines, complete = collect_deadlines(now, state.setdefault("source_years", {}), previous=records)
     except (requests.RequestException, ValueError) as error:
-        print(f"公式ページを確認できませんでした: {error}")
-        deadlines, complete = [], False
+        print(f"::warning::公式ページを確認できませんでした。保存済みの締切を維持します: {error}")
+        state["last_failed_scan_at"] = now.isoformat()
+        return
 
-    # An announcement can be taken down for correction, then posted again.
-    # Remember its sent thresholds until the due time, without sending while absent.
-    removed = {due: sent for due, sent in state.get("removed", {}).items() if dt.datetime.fromisoformat(due) >= now}
-    discovered_ids = set()
-    for deadline in deadlines:
-        key = deadline["id"]
-        discovered_ids.add(key)
-        if key not in records:
-            records[key] = {"notified": removed.pop(deadline["due"], [])}
-        record = records[key]
-        record.update({field: deadline[field] for field in ("due", "title", "source", "excerpt")})
+    update_deadline_history(state, deadlines, now)
     if complete:
-        for key in records.keys() - discovered_ids:
-            previous = records.pop(key)
-            due = state_timestamp(previous, "due")
-            if due and due >= now and previous["notified"]:
-                removed[due.isoformat()] = previous["notified"]
         state["last_checked_at"] = now.isoformat()
         state.pop("last_failed_scan_at", None)
-        print(f"資料走査完了、締切 {len(records)}件")
+        print(f"資料走査完了、締切 {len(deadlines)}件")
     else:
-        print("::warning::資料走査が未完了です。保存済みの締切を維持して再試行します")
+        print("::warning::取得失敗した資料のみ前回の締切を維持して再試行します")
         state["last_failed_scan_at"] = now.isoformat()
-    if removed:
-        state["removed"] = removed
-    else:
-        state.pop("removed", None)
 
 
-def check_deadlines(now):
-    now = now.astimezone(JST)
+def check_deadlines(now=None):
+    # An explicit time freezes a replay. Live runs may cross a deadline or
+    # midnight during a scan or while sending a previous reminder.
+    def current_time():
+        return now.astimezone(JST) if now is not None else dt.datetime.now(JST)
+
     state = load_json(DEADLINE_STATE, {"deadlines": {}})
-    if not isinstance(state.get("deadlines"), dict):
-        raise TypeError(f"{DEADLINE_STATE} の締切履歴の形式が不正です")
-    changed = deadline_check_due(now, state)
+    validate_deadline_state(state, DEADLINE_STATE)
+    started = current_time()
+    changed = deadline_check_due(started, state)
     if changed:
-        refresh_deadlines(now, state)
+        refresh_deadlines(started, state)
 
     failures = []
     for record in sorted(state["deadlines"].values(), key=lambda item: item["due"]):
-        due = state_timestamp(record, "due")
-        if not due:
-            raise ValueError(f"{DEADLINE_STATE} の締切日時が不正です")
-        days_left = (due.date() - now.date()).days
-        threshold = None if due < now else reminder_threshold(days_left)
+        due = parse_timestamp(record["due"])
+        current = current_time()
+        days_left = (due.date() - current.date()).days
+        threshold = None if due < current else reminder_threshold(days_left)
         if threshold is None or threshold in record["notified"]:
             continue
         when = "本日" if days_left == 0 else f"あと{days_left}日"
@@ -392,11 +422,10 @@ def check_deadlines(now):
 
 
 def main():
-    now = dt.datetime.now(JST)
     failures = []
     for name, checker in (("news", check_latest_notice), ("deadlines", check_deadlines)):
         try:
-            checker(now)
+            checker()
         except Exception as error:  # noqa: BLE001 - one monitor must not prevent the other from running
             failures.append(f"{name}: {error}")
             print(f"{name}の確認に失敗しました: {error}")

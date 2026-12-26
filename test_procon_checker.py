@@ -173,11 +173,11 @@ class DeadlineNotificationTests(unittest.TestCase):
             checker.save_json.assert_called_once()
             self.assertEqual(self.record["notified"], [1, 0])
 
-    def test_partial_scan_keeps_history_and_retries(self):
+    def test_homepage_outage_keeps_history_and_retries(self):
         self.state.pop("last_checked_at")
         self.record["notified"].append(0)
         with patch.multiple(checker, WEBHOOK_URL="mock", load_json=Mock(return_value=self.state),
-                            collect_deadlines=Mock(side_effect=[([], False), ([], True)]),
+                            collect_deadlines=Mock(side_effect=[checker.requests.Timeout(), ([], True)]),
                             save_json=Mock(), send_embed=Mock()):
             checker.check_deadlines(self.now)
             self.assertEqual(self.state["deadlines"]["d"]["notified"], [1, 0])

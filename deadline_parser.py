@@ -26,6 +26,7 @@ DATE_RE = re.compile(
 )
 RANGE = re.compile(r"\s*(?:[～〜~–—－-]|から)\s*(?:翌年?\s*)?")
 SHORT_RANGE = re.compile(DATE_RE.pattern + RANGE.pattern + r"(?=\d{1,2}\s*日)")
+LABEL_SEPARATOR = re.compile(r"(?:[\s日時]|必着|厳守)*[、，,（(）)【】\[\]]")
 
 
 def explicit_year(match):
@@ -102,7 +103,9 @@ def dates_for_deadline_word(context, word, date_matches):
     if after:
         prefix = context[word.end():after.start()]
         if re.fullmatch(r"(?:[\s:：、，,はがをの日時【】()（）\[\]]|必着|厳守|翌年)*", prefix):
-            if before and not prefix.strip() and "間" not in word.group():
+            # 「9月1日締切、10月5日結果発表」 ends the label at the comma.
+            # 「締切：9月1日」 and a period label still introduce the next date.
+            if before and "間" not in word.group() and (not prefix.strip() or LABEL_SEPARATOR.match(prefix)):
                 return [before]
             if index + 1 < len(date_matches):
                 following = date_matches[index + 1]

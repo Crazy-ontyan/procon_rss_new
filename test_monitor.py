@@ -30,6 +30,99 @@ class LocalMonitorTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, DEADLINE_CHECK_INTERVAL_HOURS="24", DEADLINE_REMINDER_DAYS="14,7,3,1,0"))
         self.now = dt.datetime(2027, 1, 1, 0, 3, tzinfo=checker.JST)
 
+    def scan(self, when, **documents):
+        home = f'<div class="date-box"><span class="date-year">{when.year}</span></div>'
+        home += '<section id="top-schedule"><span class="scd-date">予選 6月25日</span></section>'
+        home += "".join(f'<li><a href="/uploads/download/{name}">{name}</a></li>' for name in documents)
+
+        def fetch(url):
+            if url == checker.BASE_URL:
+                return page(home)
+            content = documents[url.rsplit("/", 1)[1]]
+            if content is None:
+                raise requests.Timeout()
+            return page(content)
+
+        with patch.object(checker, "fetch", side_effect=fetch), \
+                patch.object(checker, "document_text", side_effect=lambda response, url: response.text):
+            checker.check_deadlines(when)
+        return checker.load_json(self.deadline, None)
+
+    def test_correction_during_partial_scan_replaces_old_deadline_immediately(self):
+        start = self.now.replace(month=8, day=15)
+        change = start.replace(day=25)
+        self.scan(start, guide="提出期限：9月1日17時", other="補足")
+        state = self.scan(change, guide="提出期限：9月8日17時", other=None)
+        self.send.assert_called_once()
+        self.assertIn("あと14日（2027年09月08日", self.send.call_args.args[1])
+        self.assertEqual([d["due"] for d in state["deadlines"].values()], ["2027-09-08T17:00:00+09:00"])
+        self.assertEqual(state["last_failed_scan_at"], change.isoformat())
+        state = self.scan(change + dt.timedelta(hours=1), guide="提出期限：9月8日17時", other="補足")
+        self.assertNotIn("last_failed_scan_at", state)
+        self.send.assert_called_once()
+
+    def test_failed_source_keeps_its_own_copy_of_a_shared_deadline(self):
+        start = self.now.replace(month=8, day=15)
+        change = start.replace(day=25)
+        self.scan(start, guide="参加登録の提出期限：9月1日17時", form="応募期限：9月1日17時")
+        state = self.scan(change, guide="参加登録の提出期限：9月8日17時", form=None)
+        self.assertEqual(len(state["deadlines"]), 2)
+        self.assertEqual(self.send.call_count, 2)
+        original, revised = (call.args[1] for call in self.send.call_args_list)
+        self.assertIn("あと7日", original)
+        self.assertIn("/download/form", original)
+        self.assertIn("応募期限", original)
+        self.assertNotIn("guide", original)
+        self.assertIn("/download/guide", revised)
+        self.assertNotIn("form", revised)
+        state = self.scan(change + dt.timedelta(hours=1), guide="参加登録の提出期限：9月8日17時", form="訂正中")
+        self.assertEqual(state["removed"], {"2027-09-01T17:00:00+09:00": [7]})
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_shared_deadline_links_to_a_readable_document_first(self):
+        start = self.now.replace(month=8, day=15)
+        self.scan(start, guide="提出期限：9月1日17時", form="長い説明のある応募期限：9月1日17時")
+        self.scan(start.replace(day=25), guide="提出期限：9月1日17時", form=None)
+        self.send.assert_called_once()
+        self.assertIn("/download/guide", self.send.call_args.args[1])
+        self.assertIn("提出期限", self.send.call_args.args[1])
+
+    def test_partial_scan_respects_withdrawals_and_does_not_resend_on_return(self):
+        start = self.now.replace(month=8, day=18)
+        self.scan(start, guide="提出期限：9月1日17時", form="応募期限：9月2日17時", other="補足")
+        self.send.assert_called_once()
+        state = self.scan(start.replace(day=19), guide="未定", other=None)
+        self.assertEqual(state["deadlines"], {})
+        self.assertEqual(state["removed"], {"2027-09-01T17:00:00+09:00": [14]})
+        self.scan(start.replace(day=20), guide="提出期限：9月1日17時", other="補足")
+        self.send.assert_called_once()
+
+    def test_legacy_utc_deadline_merges_with_new_jst_source(self):
+        start = self.now.replace(month=8, day=18)
+        state = self.scan(start, form="提出期限：9月1日17時")
+        legacy = next(iter(state["deadlines"].values()))
+        legacy["due"] = "2027-09-01T08:00:00+00:00"
+        checker.save_json(self.deadline, state)
+        self.scan(start.replace(day=19), form=None, guide="提出期限：9月1日17時")
+        # The fresh source is later withdrawn while the first is still down.
+        state = self.scan(start.replace(day=25), form=None, guide="取り下げ")
+        self.assertEqual(len(state["deadlines"]), 1)
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIn("あと7日（2027年09月01日 17:00", self.send.call_args.args[1])
+        self.assertIn("/download/form", self.send.call_args.args[1])
+        self.assertNotIn("guide", self.send.call_args.args[1])
+
+    def test_undated_document_remembers_year_across_delisting(self):
+        old = "締切：1月5日17時"
+        self.scan(self.now - dt.timedelta(days=3), guide=old)
+        self.scan(self.now - dt.timedelta(days=2))
+        state = self.scan(self.now, guide=old)
+        self.assertEqual(state["deadlines"], {})
+        self.send.assert_not_called()
+        self.scan(self.now + dt.timedelta(days=1), guide="締切：2027年1月5日17時")
+        self.send.assert_called_once()
+        self.assertIn("あと3日", self.send.call_args.args[1])
+
     def test_only_failed_articles_retry_after_midnight(self):
         first = page("""
             <a href="2026/12/31/131/">A</a>
@@ -76,6 +169,114 @@ class LocalMonitorTests(unittest.TestCase):
                 fetch.assert_not_called()
                 self.send.assert_not_called()
                 self.assertEqual(path.read_bytes(), b"{")
+
+    def assert_invalid_state(self, path, state, field, check):
+        checker.save_json(path, state)
+        original = path.read_bytes()
+        with patch.object(checker, "fetch", return_value=page("お知らせはありません")) as fetch, \
+                patch.object(checker, "save_json") as save:
+            for minute in (0, 5):
+                with self.assertRaises((ValueError, TypeError)) as error:
+                    check(self.now + dt.timedelta(minutes=minute))
+                self.assertIn(path.name, str(error.exception))
+                self.assertIn(field, str(error.exception))
+            fetch.assert_not_called()
+            save.assert_not_called()
+            self.send.assert_not_called()
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_invalid_notice_history_does_not_drop_pending_items(self):
+        item = {"title": "お知らせ", "date": "2027/01/01", "link": checker.BASE_URL + "/news/2027/1/1/1/"}
+        for field, state in (
+            ("links", {"links": item["link"]}),
+            ("pending", {"pending": {}}),
+            ("pending[1]", {"pending": [item, None]}),
+            ("pending[1].link", {"pending": [item, {"title": "欠落"}]}),
+            ("pending[1].link", {"pending": [item, dict(item, link="invalid")]}),
+            ("pending[1].link", {"pending": [item, dict(item, link=42)]}),
+            ("pending[1].title", {"pending": [item, dict(item, title=" ")]}),
+            ("pending[1].date", {"pending": [item, dict(item, date="2026/12/31")]}),
+        ):
+            with self.subTest(field=field, state=state):
+                self.assert_invalid_state(self.notice, state, field, checker.check_latest_notice)
+
+    def test_all_deadline_history_is_checked_before_any_notification(self):
+        valid = {"due": "2027-01-01T10:00:00+09:00", "title": "要項", "source": checker.BASE_URL,
+                 "excerpt": "応募締切", "notified": []}
+        for field, value in (
+            ("notified", {}), ("notified", [False]), ("notified", ["7"]), ("notified", [-1]),
+            ("due", "invalid"), ("due", "2027-01-02"), ("title", None), ("source", "invalid"),
+            ("excerpt", []), ("sources", [None]),
+        ):
+            with self.subTest(field=field, value=value):
+                invalid = dict(valid, due="2027-01-02T10:00:00+09:00")
+                invalid[field] = value
+                state = {"deadlines": {"first": valid, "second": invalid}, "last_checked_at": self.now.isoformat()}
+                self.assert_invalid_state(self.deadline, state, "deadlines.second." + field, checker.check_deadlines)
+
+    def test_invalid_scan_metadata_stops_before_overwriting_history(self):
+        for field, value in (
+            ("source_years", []), ("source_years", {"example": "2026"}),
+            ("last_checked_at", "invalid"), ("last_failed_scan_at", []),
+            ("removed", {"invalid": [7]}), ("removed", {"2027-01-02T10:00:00+09:00": {}}),
+        ):
+            with self.subTest(field=field, value=value):
+                self.assert_invalid_state(self.deadline, {"deadlines": {}, field: value}, field, checker.check_deadlines)
+
+    def test_duplicate_deadline_in_two_time_zones_does_not_send_twice(self):
+        first = {"due": "2027-01-01T10:00:00+09:00", "title": "要項", "source": checker.BASE_URL,
+                 "excerpt": "応募締切", "notified": []}
+        second = dict(first, due="2027-01-01T01:00:00+00:00")
+        state = {"deadlines": {"first": first, "second": second}, "last_checked_at": self.now.isoformat()}
+        self.assert_invalid_state(self.deadline, state, "deadlines.second.due", checker.check_deadlines)
+
+    def test_clock_is_read_after_scan_and_before_each_reminder(self):
+        class Clock(dt.datetime):
+            instant = self.now.replace(hour=16, minute=59, second=50)
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.instant.astimezone(tz)
+
+        def slow_scan(*args, **kwargs):
+            Clock.instant += dt.timedelta(minutes=1)
+            return [
+                {"id": str(minute), "due": self.now.replace(hour=17, minute=minute).isoformat(),
+                 "title": str(minute), "source": checker.BASE_URL, "excerpt": "提出期限"}
+                for minute in (0, 1, 2)
+            ], True
+
+        def slow_delivery(*args):
+            Clock.instant += dt.timedelta(seconds=80)
+
+        self.send.side_effect = slow_delivery
+        with patch.object(checker.dt, "datetime", Clock), patch.object(checker, "check_latest_notice"), \
+                patch.object(checker, "collect_deadlines", side_effect=slow_scan):
+            checker.main()
+        self.send.assert_called_once()
+        self.assertIn("17:01締切", self.send.call_args.args[1])
+        saved = checker.load_json(self.deadline, None)["deadlines"]
+        self.assertEqual([saved[str(k)]["notified"] for k in (0, 1, 2)], [[], [0], []])
+
+    def test_scan_crossing_midnight_uses_new_day_for_reminder(self):
+        class Clock(dt.datetime):
+            instant = self.now - dt.timedelta(minutes=4)
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.instant.astimezone(tz)
+
+        def scan(*args, **kwargs):
+            Clock.instant = self.now
+            return [{"id": "day", "due": self.now.replace(hour=17).isoformat(),
+                     "title": "申込", "source": checker.BASE_URL, "excerpt": "申込期限"}], True
+
+        with patch.object(checker.dt, "datetime", Clock), patch.object(checker, "check_latest_notice"), \
+                patch.object(checker, "collect_deadlines", side_effect=scan):
+            checker.main()
+        self.send.assert_called_once()
+        self.assertIn("本日（2027年01月01日", self.send.call_args.args[1])
+        self.assertEqual(checker.load_json(self.deadline, None)["deadlines"]["day"]["notified"], [0])
 
     def test_interrupted_save_preserves_previous_state(self):
         checker.save_json(self.notice, {"old": True})
