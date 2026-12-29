@@ -86,6 +86,10 @@ class DeadlineParserTests(unittest.TestCase):
         self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日（5月25日）まで"),
                          ["2027-05-25T23:59:00+09:00"])
         self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日まで"), [])
+        self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日（5月25日）17時まで"),
+                         ["2027-05-25T17:00:00+09:00"])
+        self.assertEqual(self.dates("提出期間：2027年12月18日から結果発表の前日（1月5日）まで"),
+                         ["2028-01-05T23:59:00+09:00"])
 
         for arrow in ("->", "→", "⇒"):
             self.assertEqual(self.dates(f"応募期間：5月18日 {arrow} 5月25日"), ["2027-05-25T23:59:00+09:00"])

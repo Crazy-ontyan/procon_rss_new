@@ -31,6 +31,10 @@ RANGE = re.compile(rf"\s*{RANGE_MARK}\s*(?:翌年?\s*)?")
 PERIOD_SEPARATOR = re.compile(rf"\s*(?:{RANGE_MARK}|{ARROW})\s*(?:翌年?\s*)?")
 SHORT_RANGE = re.compile(DATE_RE.pattern + PERIOD_SEPARATOR.pattern + r"(?=\d{1,2}\s*日)")
 RESULT_LABEL = re.compile(r"\s*(?:[（(【]\s*)?(?:予選|審査|選考|合否)?結果(?:発表|通知|公表)|\s*合格発表")
+RELATIVE_END = re.compile(
+    rf"(?P<marker>{PERIOD_SEPARATOR.pattern})(?:{RESULT_LABEL.pattern})"
+    rf"\s*の?\s*(?:前日|当日|翌日)\s*[（(]\s*(?P<end>{DATE_RE.pattern})\s*[）)]"
+)
 LABEL_SEPARATOR = re.compile(r"(?:[\s日時]|必着|厳守)*[、，,（(）)【】\[\]]")
 
 
@@ -131,12 +135,6 @@ def dates_for_deadline_word(context, word, date_matches):
             marker = separator.match(context, after.end())
             result = RESULT_LABEL.match(context, marker.end()) if marker else None
             if result:
-                # A parenthesized end date may qualify a relative deadline.
-                relative = re.match(r"\s*の?\s*(?:前日|当日|翌日)\s*[（(]\s*", context[result.end():])
-                if relative:
-                    end = DATE_RE.match(context, result.end() + relative.end())
-                    if end and index + 1 < len(date_matches):
-                        return [date_matches[index + 1]]
                 if not RANGE.fullmatch(marker.group()) and _introduces_date(context, result.end()):
                     return [after]
                 return []
@@ -201,13 +199,21 @@ def _revisions(context, matches):
     return revisions
 
 
+def _explicit_period(match):
+    # Keep offsets for the source excerpt while parsing the parenthesized
+    # date and any trailing time as an ordinary range end.
+    prefix = match["marker"].ljust(match.start("end") - match.start())
+    return (prefix + match["end"]).ljust(len(match[0]))
+
+
 def extract_deadlines(text, source, year):
     deadlines, seen = [], set()
     contexts = relevant_contexts(text)
     if not contexts:
         return []
     document_year, fiscal = _document_year(text, source, year)
-    for context in contexts:
+    for original in contexts:
+        context = RELATIVE_END.sub(_explicit_period, original)
         matches = list(DATE_RE.finditer(context))
         revisions = _revisions(context, matches)
         previous = dict(zip(matches[1:], matches))
@@ -228,7 +234,7 @@ def extract_deadlines(text, source, year):
                     continue
                 seen.add(due)
                 # Keep the actual date visible even in the shortened Discord excerpt.
-                excerpt = context[max(0, match.start() - 150):match.end() + 150]
+                excerpt = original[max(0, match.start() - 150):match.end() + 150]
                 # One reminder per JST due time, even across edits and multiple sources.
                 fingerprint = hashlib.sha256(due.isoformat().encode()).hexdigest()[:20]
                 deadlines.append({
