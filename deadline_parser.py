@@ -33,7 +33,7 @@ SHORT_RANGE = re.compile(DATE_RE.pattern + PERIOD_SEPARATOR.pattern + r"(?=\d{1,
 RESULT_LABEL = re.compile(r"\s*(?:[（(【]\s*)?(?:予選|審査|選考|合否)?結果(?:発表|通知|公表)|\s*合格発表")
 RELATIVE_END = re.compile(
     rf"(?P<marker>{PERIOD_SEPARATOR.pattern})(?:{RESULT_LABEL.pattern})"
-    rf"\s*の?\s*(?:前日|当日|翌日)\s*[（(]\s*(?P<end>{DATE_RE.pattern})\s*[）)]"
+    rf"\s*の?\s*(?:前日|当日|翌日)\s*[（(]\s*(?P<end>{DATE_RE.pattern})\s*(?:※\s*\d*\s*)?[）)]"
 )
 LABEL_SEPARATOR = re.compile(r"(?:[\s日時]|必着|厳守)*[、，,（(）)【】\[\]]")
 
