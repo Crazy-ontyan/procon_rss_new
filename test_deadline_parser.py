@@ -84,6 +84,8 @@ class DeadlineParserTests(unittest.TestCase):
 
     def test_same_month_day_only_end(self):
         period = "5月18日から結果発表の前日（5月25日）"
+        self.assertEqual(self.dates("提出期間：" + period + "\n17時に説明会を開催"),
+                         ["2027-05-25T23:59:00+09:00"])
         self.assertEqual(self.dates(period + "までに提出"), ["2027-05-25T23:59:00+09:00"])
         self.assertEqual(self.dates("提出期間：" + period + "→5月28日に延長"), ["2027-05-28T23:59:00+09:00"])
         self.assertEqual(self.dates("提出期間：" + period + "まで（17時必着）"), ["2027-05-25T17:00:00+09:00"])

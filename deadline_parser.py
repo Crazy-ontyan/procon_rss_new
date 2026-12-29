@@ -204,10 +204,14 @@ def _explicit_period(match):
     # date and any trailing time as an ordinary range end.
     prefix = match["marker"].ljust(match.start("end") - match.start())
     normalized = (prefix + match["end"]).ljust(len(match[0]))
-    # Only preserve the boundary when the next clock starts another event.
+    # An adjacent clock can belong to the next event. Require a deadline
+    # cue for an external time followed by prose, but keep date-only links.
     trailing = match.string[match.end():]
-    if re.match(r"\s*[午前後正\d時分半:：\s]{1,20}(?:から|開始|より|～|〜)", trailing):
-        return normalized[:-1] + match[0][-1]
+    candidate = DATE_RE.match(match["end"] + trailing)
+    if candidate.end() > len(match["end"]):
+        suffix = candidate.string[candidate.end():]
+        if not re.match(rf"\s*(?:$|[。．、，,）)】]|まで|必着|厳守|締|〆|提出|期限|{ARROW})", suffix):
+            return normalized[:-1] + match[0][-1]
     return normalized
 
 
