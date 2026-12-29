@@ -74,8 +74,16 @@ def relevant_contexts(text):
         if windows and start <= windows[-1][1]:
             start, _ = windows.pop()
         windows.append((start, end))
-    # Complete the second date of a range such as 5月18日～25日.
-    return [SHORT_RANGE.sub(r"\g<0>\g<month>月", text[start:end]) for start, end in windows]
+    return [_expand_period(text[start:end]) for start, end in windows]
+
+
+def _expand_period(context):
+    # The end and its correction can both omit the month (5月18日→25日→28日).
+    for _ in range(2):
+        context, count = SHORT_RANGE.subn(r"\g<0>\g<month>月", context)
+        if not count:
+            break
+    return context
 
 
 def _is_start(context, date):
