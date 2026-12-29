@@ -20,7 +20,7 @@ DATE_RE = re.compile(
     # Only allow dots and hyphens for dates with a year, not section numbers like 1.6.
     r"(?P<month>\d{1,2})\s*(?(year)[月/／.-]|[月/／])\s*(?P<day>\d{1,2})(?!\d)(?:\s*日)?"
     r"(?:\s*[（(]\s*[月火水木金土日祝](?:曜(?:日)?)?(?:[・、][月火水木金土日祝])?\s*[）)])?"
-    r"(?:\s*(?:(?:の|まで)\s*)?(?:[（(【]\s*)?(?:(?P<noon>正午)|(?:(?P<ampm>午[前後])\s*)?"
+    r"(?:\s*(?:まで\s*[（(【]\s*|(?:の\s*)?(?:[（(【]\s*)?)(?:(?P<noon>正午)|(?:(?P<ampm>午[前後])\s*)?"
     r"(?P<hour>\d{1,2})\s*(?P<separator>[:：時])"
     r"(?:\s*(?P<minute>\d{1,2})(?![\d年月]|[./／]\d)(?:\s*分)?|(?P<half>半))?))?"
 )
