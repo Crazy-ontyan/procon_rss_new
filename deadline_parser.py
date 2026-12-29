@@ -207,8 +207,8 @@ def _explicit_period(match):
     # An adjacent clock can belong to the next event. Require a deadline
     # cue for an external time followed by prose, but keep date-only links.
     trailing = match.string[match.end():]
-    candidate = DATE_RE.match(match["end"] + trailing)
-    if candidate.end() > len(match["end"]):
+    candidate = DATE_RE.match(normalized + trailing, match.start("end") - match.start())
+    if candidate and candidate.end() > len(normalized):
         suffix = candidate.string[candidate.end():]
         if not re.match(rf"\s*(?:$|[。．、，,）)】]|まで|必着|厳守|締|〆|提出|期限|{ARROW})", suffix):
             return normalized[:-1] + match[0][-1]
