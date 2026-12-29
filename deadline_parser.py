@@ -203,7 +203,12 @@ def _explicit_period(match):
     # Keep offsets for the source excerpt while parsing the parenthesized
     # date and any trailing time as an ordinary range end.
     prefix = match["marker"].ljust(match.start("end") - match.start())
-    return (prefix + match["end"]).ljust(len(match[0]))
+    normalized = (prefix + match["end"]).ljust(len(match[0]))
+    # Keep a boundary before unrelated events following the closing bracket.
+    trailing = match.string[match.end():]
+    if re.match(r"\s*[午前後正\d時分半:：\s]{1,20}(?:まで|必着|締|厳守|$)", trailing):
+        return normalized
+    return normalized[:-1] + match[0][-1]
 
 
 def extract_deadlines(text, source, year):
