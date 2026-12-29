@@ -50,7 +50,8 @@ class DeadlineParserTests(unittest.TestCase):
                          ["2027-09-01T17:00:00+09:00", "2027-10-05T17:00:00+09:00"])
 
     def test_revised_deadline_and_unrelated_arrow(self):
-        for text in ("提出締切：5月25日17時 → 5月28日17時に変更",
+        for text in ("応募期間：5月1日～5月25日17時→5月28日17時に延長",
+                     "提出締切：5月25日17時 → 5月28日17時に変更",
                      "提出期限：5月25日17時（旧）→5月28日17時（新）"):
             self.assertEqual(self.dates(text), ["2027-05-28T17:00:00+09:00"])
         self.assertEqual(self.dates("提出期限：5月25日17時 → 5月28日結果発表"),

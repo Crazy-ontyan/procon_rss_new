@@ -112,10 +112,6 @@ def dates_for_deadline_word(context, word, date_matches):
             if index + 1 < len(date_matches):
                 following = date_matches[index + 1]
                 between = context[after.end():following.start()]
-                revision = re.fullmatch(r"\s*(?:[（(]旧[）)]\s*)?(?:→|->|⇒)\s*", between)
-                suffix = context[following.end():following.end() + 16]
-                if revision and re.match(r"\s*(?:[（(]新[）)]|(?:に|へ)?(?:変更|延長|訂正))", suffix):
-                    return [following]
                 if RANGE.fullmatch(between):
                     return [following]
             if RANGE.match(context, after.end()):
@@ -158,6 +154,19 @@ def _due_year(context, match, start, document_year, fiscal):
     return document_year + (fiscal and month <= 3)
 
 
+def _revisions(context, matches):
+    # Resolve corrections after selecting the labelled date or period end.
+    revisions = {}
+    for old, new in zip(matches, matches[1:]):
+        between = context[old.end():new.start()]
+        if not re.fullmatch(r"\s*(?:[（(]旧[）)]\s*)?(?:→|->|⇒)\s*(?:翌年\s*)?", between):
+            continue
+        suffix = context[new.end():new.end() + 16]
+        if re.match(r"\s*(?:[（(]新[）)]|(?:に|へ)?(?:変更|延長|訂正))", suffix):
+            revisions[old] = new
+    return revisions
+
+
 def extract_deadlines(text, source, year):
     deadlines, seen = [], set()
     contexts = relevant_contexts(text)
@@ -166,9 +175,12 @@ def extract_deadlines(text, source, year):
     document_year, fiscal = _document_year(text, source, year)
     for context in contexts:
         matches = list(DATE_RE.finditer(context))
+        revisions = _revisions(context, matches)
         previous = dict(zip(matches[1:], matches))
         for word in DEADLINE_WORDS.finditer(context):
             for match in dates_for_deadline_word(context, word, matches):
+                while match in revisions:
+                    match = revisions[match]
                 default_year = _due_year(context, match, previous.get(match), document_year, fiscal)
                 due = parse_date(match, default_year)
                 if not due or not year <= due.year <= year + 1 or due in seen:
