@@ -30,6 +30,7 @@ ARROW = r"(?:→|->|⇒)"
 RANGE = re.compile(rf"\s*{RANGE_MARK}\s*(?:翌年?\s*)?")
 PERIOD_SEPARATOR = re.compile(rf"\s*(?:{RANGE_MARK}|{ARROW})\s*(?:翌年?\s*)?")
 SHORT_RANGE = re.compile(DATE_RE.pattern + PERIOD_SEPARATOR.pattern + r"(?=\d{1,2}\s*日)")
+RESULT_LABEL = re.compile(r"\s*(?:[（(【]\s*)?(?:予選|審査|選考|合否)?結果(?:発表|通知|公表)|\s*合格発表")
 LABEL_SEPARATOR = re.compile(r"(?:[\s日時]|必着|厳守)*[、，,（(）)【】\[\]]")
 
 
@@ -114,12 +115,17 @@ def dates_for_deadline_word(context, word, date_matches):
             if before and "間" not in word.group() and (not prefix.strip() or LABEL_SEPARATOR.match(prefix)):
                 return [before]
             separator = PERIOD_SEPARATOR if "間" in word.group() else RANGE
+            marker = separator.match(context, after.end())
+            if marker and RESULT_LABEL.match(context, marker.end()):
+                return [after]
             if index + 1 < len(date_matches):
                 following = date_matches[index + 1]
                 between = context[after.end():following.start()]
                 if separator.fullmatch(between):
+                    if RESULT_LABEL.match(context, following.end()):
+                        return [after]
                     return [following]
-            if separator.match(context, after.end()):
+            if marker:
                 return []  # The end of this period could not be read.
             return [after]
     return [before] if before else []

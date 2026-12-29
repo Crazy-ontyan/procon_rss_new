@@ -30,6 +30,8 @@ class DeadlineParserTests(unittest.TestCase):
 
     def test_result_date_after_a_labelled_deadline_is_not_a_deadline(self):
         for text in (
+            "応募期間：9月1日17:00→10月5日17:00結果発表",
+            "応募期間：9月1日17:00→結果発表10月5日",
             "9月1日17:00締切、10月5日17:00結果発表",
             "9月1日17:00締切（10月5日17:00結果発表）",
             "9月1日17:00締切。10月5日17:00結果発表",
