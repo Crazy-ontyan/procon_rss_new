@@ -129,8 +129,17 @@ def dates_for_deadline_word(context, word, date_matches):
                 return [before]
             separator = PERIOD_SEPARATOR if "間" in word.group() else RANGE
             marker = separator.match(context, after.end())
-            if marker and RESULT_LABEL.match(context, marker.end()):
-                return [after]
+            result = RESULT_LABEL.match(context, marker.end()) if marker else None
+            if result:
+                # A parenthesized end date may qualify a relative deadline.
+                relative = re.match(r"\s*の?\s*(?:前日|当日|翌日)\s*[（(]\s*", context[result.end():])
+                if relative:
+                    end = DATE_RE.match(context, result.end() + relative.end())
+                    if end and index + 1 < len(date_matches):
+                        return [date_matches[index + 1]]
+                if not RANGE.fullmatch(marker.group()) and _introduces_date(context, result.end()):
+                    return [after]
+                return []
             if index + 1 < len(date_matches):
                 following = date_matches[index + 1]
                 between = context[after.end():following.start()]
