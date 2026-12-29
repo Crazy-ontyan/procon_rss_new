@@ -179,9 +179,13 @@ def extract_deadlines(text, source, year):
         previous = dict(zip(matches[1:], matches))
         for word in DEADLINE_WORDS.finditer(context):
             for match in dates_for_deadline_word(context, word, matches):
-                while match in revisions:
-                    match = revisions[match]
                 default_year = _due_year(context, match, previous.get(match), document_year, fiscal)
+                while match in revisions:
+                    revised = revisions[match]
+                    between = context[match.end():revised.start()]
+                    crosses_year = int(revised.group("month")) < int(match.group("month")) or "翌年" in between
+                    default_year = (explicit_year(match) or default_year) + crosses_year
+                    match = revised
                 due = parse_date(match, default_year)
                 if not due or not year <= due.year <= year + 1 or due in seen:
                     continue

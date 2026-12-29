@@ -57,6 +57,11 @@ class DeadlineParserTests(unittest.TestCase):
         self.assertEqual(self.dates("提出期限：5月25日17時 → 5月28日結果発表"),
                          ["2027-05-25T17:00:00+09:00"])
 
+    def test_extension_into_next_year(self):
+        text = "提出締切：2027年12月28日→1月5日に延長"
+        for year in (2027, 2028):
+            self.assertEqual(self.dates(text, year), ["2028-01-05T23:59:00+09:00"])
+
     def test_submission_instructions_and_arrival_time(self):
         for text in ("応募期間：5月18日から25日まで（17時必着）",
                      "5月25日17時までに提出してください", "5月25日17時必着"):
