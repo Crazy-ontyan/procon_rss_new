@@ -25,8 +25,11 @@ DATE_RE = re.compile(
     r"(?P<hour>\d{1,2})\s*(?P<separator>[:：時])"
     r"(?:\s*(?P<minute>\d{1,2})(?![\d年月]|[./／]\d)(?:\s*分)?|(?P<half>半))?))?"
 )
-RANGE = re.compile(r"\s*(?:[～〜~–—－]|-(?!>)|から)\s*(?:翌年?\s*)?")
-SHORT_RANGE = re.compile(DATE_RE.pattern + RANGE.pattern + r"(?=\d{1,2}\s*日)")
+RANGE_MARK = r"(?:[～〜~–—－]|-(?!>)|から)"
+ARROW = r"(?:→|->|⇒)"
+RANGE = re.compile(rf"\s*{RANGE_MARK}\s*(?:翌年?\s*)?")
+PERIOD_SEPARATOR = re.compile(rf"\s*(?:{RANGE_MARK}|{ARROW})\s*(?:翌年?\s*)?")
+SHORT_RANGE = re.compile(DATE_RE.pattern + PERIOD_SEPARATOR.pattern + r"(?=\d{1,2}\s*日)")
 LABEL_SEPARATOR = re.compile(r"(?:[\s日時]|必着|厳守)*[、，,（(）)【】\[\]]")
 
 
@@ -110,12 +113,13 @@ def dates_for_deadline_word(context, word, date_matches):
             # 「締切：9月1日」 and a period label still introduce the next date.
             if before and "間" not in word.group() and (not prefix.strip() or LABEL_SEPARATOR.match(prefix)):
                 return [before]
+            separator = PERIOD_SEPARATOR if "間" in word.group() else RANGE
             if index + 1 < len(date_matches):
                 following = date_matches[index + 1]
                 between = context[after.end():following.start()]
-                if RANGE.fullmatch(between):
+                if separator.fullmatch(between):
                     return [following]
-            if RANGE.match(context, after.end()):
+            if separator.match(context, after.end()):
                 return []  # The end of this period could not be read.
             return [after]
     return [before] if before else []
@@ -146,7 +150,7 @@ def _due_year(context, match, start, document_year, fiscal):
     month = int(match.group("month"))
     if start:
         between = context[start.end():match.start()]
-        if RANGE.fullmatch(between) or (len(between) <= 35 and _is_start(context, start)):
+        if PERIOD_SEPARATOR.fullmatch(between) or (len(between) <= 35 and _is_start(context, start)):
             start_month = int(start.group("month"))
             start_year = explicit_year(start) or document_year + (fiscal and start_month <= 3)
             return start_year + (month < start_month or "翌" in between)
@@ -160,7 +164,7 @@ def _revisions(context, matches):
     revisions = {}
     for old, new in zip(matches, matches[1:]):
         between = context[old.end():new.start()]
-        if not re.fullmatch(r"\s*(?:[（(]旧[）)]\s*)?(?:→|->|⇒)\s*(?:翌年\s*)?", between):
+        if not re.fullmatch(r"\s*(?:[（(]旧[）)]\s*)?" + ARROW + r"\s*(?:翌年\s*)?", between):
             continue
         suffix = context[new.end():new.end() + 16]
         if re.match(r"\s*(?:[（(]新[）)]|(?:に|へ)?(?:変更|延長|訂正))", suffix):
