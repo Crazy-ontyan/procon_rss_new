@@ -210,7 +210,7 @@ def _explicit_period(match):
     candidate = DATE_RE.match(normalized + trailing, match.start("end") - match.start())
     if candidate and candidate.end() > len(normalized):
         suffix = candidate.string[candidate.end():]
-        if not re.match(rf"\s*(?:$|[。．、，,）)】]|まで|必着|厳守|締|〆|提出|期限|{ARROW})", suffix):
+        if not re.match(rf"\s*(?:$|[。．、，,）)】]|です|となります|[（(]旧[）)]|まで|必着|厳守|締|〆|提出|期限|{ARROW})", suffix):
             return normalized[:-1] + match[0][-1]
     return normalized
 
