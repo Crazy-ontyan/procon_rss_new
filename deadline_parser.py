@@ -93,6 +93,11 @@ def _is_start(context, date):
     )
 
 
+def _introduces_date(context, position):
+    prefix = re.match(r"[\s:：は]*", context[position:])
+    return DATE_RE.match(context, position + prefix.end()) is not None
+
+
 def dates_for_deadline_word(context, word, date_matches):
     # The deadline is the nearest labelled date or the end of its own range.
     # A subsequent result announcement or delivery date must not win.
@@ -130,7 +135,8 @@ def dates_for_deadline_word(context, word, date_matches):
                 following = date_matches[index + 1]
                 between = context[after.end():following.start()]
                 if separator.fullmatch(between):
-                    if RESULT_LABEL.match(context, following.end()):
+                    label = RESULT_LABEL.match(context, following.end())
+                    if label and not RANGE.fullmatch(between) and not _introduces_date(context, label.end()):
                         return [after]
                     return [following]
             if marker:
