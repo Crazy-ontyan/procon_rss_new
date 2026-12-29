@@ -183,7 +183,10 @@ def extract_deadlines(text, source, year):
                 while match in revisions:
                     revised = revisions[match]
                     between = context[match.end():revised.start()]
-                    crosses_year = int(revised.group("month")) < int(match.group("month")) or "翌年" in between
+                    old_month = int(match.group("month"))
+                    new_month = int(revised.group("month"))
+                    extension = re.match(r"\s*(?:に|へ)?延長", context[revised.end():])
+                    crosses_year = "翌年" in between or (new_month < old_month and extension is not None)
                     default_year = (explicit_year(match) or default_year) + crosses_year
                     match = revised
                 due = parse_date(match, default_year)
