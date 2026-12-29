@@ -24,7 +24,7 @@ DATE_RE = re.compile(
     r"(?P<hour>\d{1,2})\s*(?P<separator>[:：時])"
     r"(?:\s*(?P<minute>\d{1,2})(?![\d年月]|[./／]\d)(?:\s*分)?|(?P<half>半))?))?"
 )
-RANGE = re.compile(r"\s*(?:[～〜~–—－-]|から)\s*(?:翌年?\s*)?")
+RANGE = re.compile(r"\s*(?:[～〜~–—－]|-(?!>)|から)\s*(?:翌年?\s*)?")
 SHORT_RANGE = re.compile(DATE_RE.pattern + RANGE.pattern + r"(?=\d{1,2}\s*日)")
 LABEL_SEPARATOR = re.compile(r"(?:[\s日時]|必着|厳守)*[、，,（(）)【】\[\]]")
 
