@@ -73,6 +73,7 @@ class DeadlineParserTests(unittest.TestCase):
 
     def test_submission_instructions_and_arrival_time(self):
         for text in ("応募期間：5月18日から25日まで（17時必着）",
+                     "提出締切：5月25日まで 17時必着", "5月25日まで 17時必着",
                      "5月25日17時までに提出してください", "5月25日17時必着"):
             self.assertEqual(self.dates(text), ["2027-05-25T17:00:00+09:00"])
 
