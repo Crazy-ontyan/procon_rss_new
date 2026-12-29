@@ -204,11 +204,11 @@ def _explicit_period(match):
     # date and any trailing time as an ordinary range end.
     prefix = match["marker"].ljust(match.start("end") - match.start())
     normalized = (prefix + match["end"]).ljust(len(match[0]))
-    # Keep a boundary before unrelated events following the closing bracket.
+    # Only preserve the boundary when the next clock starts another event.
     trailing = match.string[match.end():]
-    if re.match(r"\s*[午前後正\d時分半:：\s]{1,20}(?:まで|必着|締|厳守|$)", trailing):
-        return normalized
-    return normalized[:-1] + match[0][-1]
+    if re.match(r"\s*[午前後正\d時分半:：\s]{1,20}(?:から|開始|より|～|〜)", trailing):
+        return normalized[:-1] + match[0][-1]
+    return normalized
 
 
 def extract_deadlines(text, source, year):
