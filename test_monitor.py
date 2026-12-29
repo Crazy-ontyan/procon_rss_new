@@ -48,6 +48,46 @@ class LocalMonitorTests(unittest.TestCase):
             checker.check_deadlines(when)
         return checker.load_json(self.deadline, None)
 
+    def test_missing_documents_require_confirmation(self):
+        self.scan(self.now, guide="提出締切：1月3日17時")
+        tomorrow = self.now + dt.timedelta(days=1)
+        state = self.scan(tomorrow)
+        self.assertTrue(state["missing_documents"])
+        self.assertEqual(len(state["deadlines"]), 1)
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIn("あと1日", self.send.call_args.args[1])
+        self.assertEqual(self.scan(tomorrow + dt.timedelta(minutes=55)), state)
+        state = self.scan(tomorrow + dt.timedelta(hours=1))
+        self.assertEqual(state["deadlines"], {})
+        self.assertNotIn("missing_documents", state)
+
+    def test_restored_links_and_legacy_id_preserve_sent_reminders(self):
+        guide = "提出締切：1月7日17時"
+        state = self.scan(self.now, guide=guide)
+        record = next(iter(state["deadlines"].values()))
+        record["due"] = "2027-01-07T08:00:00+00:00"
+        state["deadlines"] = {"old": record}
+        checker.save_json(self.deadline, state)
+        self.scan(self.now + dt.timedelta(days=1))
+        state = self.scan(self.now + dt.timedelta(days=1, hours=1), guide=guide)
+        self.assertNotIn("missing_documents", state)
+        self.assertNotIn("old", state["deadlines"])
+        self.assertEqual(next(iter(state["deadlines"].values()))["notified"], [7])
+        self.send.assert_called_once()
+
+    def test_backfill_after_midnight_is_idempotent(self):
+        checker.save_json(self.notice, {"link": checker.BASE_URL + "/news/2026/12/31/10/"})
+        news = page("""
+            <a href="/news/2027/1/1/12/">当日</a>
+            <a href="/news/2026/12/31/11/">停止中</a>
+            <a href="/news/2026/12/31/10/">通知済</a>
+            <a href="/news/2026/12/30/9/">対象外</a>
+        """)
+        with patch.object(checker, "fetch", return_value=news):
+            checker.check_latest_notice(self.now)
+            checker.check_latest_notice(self.now + dt.timedelta(minutes=5))
+        self.assertEqual([c.args[1].split("**")[1] for c in self.send.call_args_list], ["停止中", "当日"])
+
     def test_correction_during_partial_scan_replaces_old_deadline_immediately(self):
         start = self.now.replace(month=8, day=15)
         change = start.replace(day=25)

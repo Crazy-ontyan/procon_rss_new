@@ -30,6 +30,10 @@ class DeadlineParserTests(unittest.TestCase):
 
     def test_result_date_after_a_labelled_deadline_is_not_a_deadline(self):
         for text in (
+            "応募期間：8月25日～9月1日17:00 結果発表：10月5日",
+            "応募期間：8月25日→9月1日17:00 結果発表：10月5日",
+            "応募期間：9月1日17:00→10月5日17:00結果発表",
+            "応募期間：9月1日17:00→結果発表10月5日",
             "9月1日17:00締切、10月5日17:00結果発表",
             "9月1日17:00締切（10月5日17:00結果発表）",
             "9月1日17:00締切。10月5日17:00結果発表",
@@ -49,7 +53,63 @@ class DeadlineParserTests(unittest.TestCase):
         self.assertEqual(self.dates("9月1日17:00締切、10月5日17:00締切"),
                          ["2027-09-01T17:00:00+09:00", "2027-10-05T17:00:00+09:00"])
 
+    def test_revised_deadline_and_unrelated_arrow(self):
+        for text in ("応募期間：5月18日 → 25日17時 → 28日17時に延長",
+                     "提出締切：5月25日 -> 5月28日17時に延長",
+                     "応募期間：5月1日～5月25日17時→5月28日17時に延長",
+                     "提出締切：5月25日17時 → 5月28日17時に変更",
+                     "提出期限：5月25日17時（旧）→5月28日17時（新）"):
+            self.assertEqual(self.dates(text), ["2027-05-28T17:00:00+09:00"])
+        self.assertEqual(self.dates("提出期限：5月25日17時 → 5月28日結果発表"),
+                         ["2027-05-25T17:00:00+09:00"])
+
+    def test_correction_to_earlier_month(self):
+        self.assertEqual(self.dates("提出締切：2027年6月5日→5月28日に訂正"),
+                         ["2027-05-28T23:59:00+09:00"])
+
+    def test_extension_into_next_year(self):
+        text = "提出締切：2027年12月28日→1月5日に延長"
+        for year in (2027, 2028):
+            self.assertEqual(self.dates(text, year), ["2028-01-05T23:59:00+09:00"])
+
+    def test_separate_event_after_until(self):
+        self.assertEqual(self.dates("提出締切：5月25日まで\n17時から説明会"),
+                         ["2027-05-25T23:59:00+09:00"])
+
+    def test_submission_instructions_and_arrival_time(self):
+        for text in ("応募期間：5月18日から25日まで（17時必着）",
+                     "提出締切：5月25日まで 17時必着", "5月25日まで 17時必着",
+                     "5月25日17時までに提出してください", "5月25日17時必着"):
+            self.assertEqual(self.dates(text), ["2027-05-25T17:00:00+09:00"])
+
     def test_same_month_day_only_end(self):
+        self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日（5/25）17:00まで"),
+                         ["2027-05-25T17:00:00+09:00"])
+        period = "5月18日から結果発表の前日（5月25日）"
+        self.assertEqual(self.dates("提出期間：" + period + "\n17時に説明会を開催"),
+                         ["2027-05-25T23:59:00+09:00"])
+        self.assertEqual(self.dates("提出期間：" + period + "17時です"), ["2027-05-25T17:00:00+09:00"])
+        self.assertEqual(self.dates("提出期間：" + period + "17時（旧）→5月28日17時（新）"),
+                         ["2027-05-28T17:00:00+09:00"])
+        self.assertEqual(self.dates(period + "までに提出"), ["2027-05-25T23:59:00+09:00"])
+        self.assertEqual(self.dates("提出期間：" + period + "→5月28日に延長"), ["2027-05-28T23:59:00+09:00"])
+        self.assertEqual(self.dates("提出期間：" + period + "まで（17時必着）"), ["2027-05-25T17:00:00+09:00"])
+        self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日（5月25日）まで"),
+                         ["2027-05-25T23:59:00+09:00"])
+        self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日（5月25日※）まで"),
+                         ["2027-05-25T23:59:00+09:00"])
+        self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日（5月25日）\n17時から説明会"),
+                         ["2027-05-25T23:59:00+09:00"])
+        self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日まで"), [])
+        self.assertEqual(self.dates("提出期間：5月18日から結果発表の前日（5月25日）17時まで"),
+                         ["2027-05-25T17:00:00+09:00"])
+        self.assertEqual(self.dates("提出期間：2027年12月18日から結果発表の前日（1月5日）まで"),
+                         ["2028-01-05T23:59:00+09:00"])
+
+        for arrow in ("->", "→", "⇒"):
+            self.assertEqual(self.dates(f"応募期間：5月18日 {arrow} 5月25日"), ["2027-05-25T23:59:00+09:00"])
+            self.assertEqual(self.dates(f"応募期間：5月18日 {arrow} 25日17時"), ["2027-05-25T17:00:00+09:00"])
+
         self.assertEqual(self.dates("募集期間：5月18日（火）～25日（火）17時"), ["2027-05-25T17:00:00+09:00"])
 
     def test_cross_year_period_is_stable_after_new_year(self):

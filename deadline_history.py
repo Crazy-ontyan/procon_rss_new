@@ -78,24 +78,24 @@ def validate_deadline_state(state, path):
 def update_deadline_history(state, deadlines, now):
     # Keep sent thresholds until expiry if a deadline is withdrawn and relisted.
     records = state["deadlines"]
-    removed = {}
-    for value, days in state.get("removed", {}).items():
-        due = parse_timestamp(value)
-        if due >= now:
-            removed[due.isoformat()] = days
+    notifications = {
+        parse_timestamp(value): days for value, days in state.get("removed", {}).items()
+    }
+
+    # A legacy ID may change even when the underlying instant is unchanged.
+    for previous in records.values():
+        due = parse_timestamp(previous["due"])
+        if previous["notified"]:
+            notifications[due] = previous["notified"]
 
     updated = {}
     for deadline in deadlines:
         record = deadline.copy()
         key = record.pop("id")
-        notified = records[key]["notified"] if key in records else removed.pop(record["due"], [])
-        updated[key] = {"notified": notified, **record}
-    for key in records.keys() - updated.keys():
-        previous = records[key]
-        due = parse_timestamp(previous["due"])
-        if due >= now and previous["notified"]:
-            removed[due.isoformat()] = previous["notified"]
+        due = parse_timestamp(record["due"])
+        updated[key] = {"notified": notifications.pop(due, []), **record}
     state["deadlines"] = updated
+    removed = {due.isoformat(): days for due, days in notifications.items() if due >= now}
     if removed:
         state["removed"] = removed
     else:

@@ -2,6 +2,9 @@ name: 高専プロコン監視ボット
 
 on:
   workflow_dispatch:
+  # 外部cronが停止しても監視を継続する。
+  schedule:
+    - cron: "37 * * * *"
 
 concurrency:
   group: procon-monitor
