@@ -49,6 +49,18 @@ class DeadlineParserTests(unittest.TestCase):
         self.assertEqual(self.dates("9月1日17:00締切、10月5日17:00締切"),
                          ["2027-09-01T17:00:00+09:00", "2027-10-05T17:00:00+09:00"])
 
+    def test_revised_deadline_and_unrelated_arrow(self):
+        for text in ("提出締切：5月25日17時 → 5月28日17時に変更",
+                     "提出期限：5月25日17時（旧）→5月28日17時（新）"):
+            self.assertEqual(self.dates(text), ["2027-05-28T17:00:00+09:00"])
+        self.assertEqual(self.dates("提出期限：5月25日17時 → 5月28日結果発表"),
+                         ["2027-05-25T17:00:00+09:00"])
+
+    def test_submission_instructions_and_arrival_time(self):
+        for text in ("応募期間：5月18日から25日まで（17時必着）",
+                     "5月25日17時までに提出してください", "5月25日17時必着"):
+            self.assertEqual(self.dates(text), ["2027-05-25T17:00:00+09:00"])
+
     def test_same_month_day_only_end(self):
         self.assertEqual(self.dates("募集期間：5月18日（火）～25日（火）17時"), ["2027-05-25T17:00:00+09:00"])
 

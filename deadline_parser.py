@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 JST = dt.timezone(dt.timedelta(hours=9))
 DEADLINE_WORDS = re.compile(
-    r"(?:締\s*(?:め\s*)?|〆\s*)切(?:\s*り)?|期\s*限|"
+    r"までに\s*提出|必着|(?:締\s*(?:め\s*)?|〆\s*)切(?:\s*り)?|期\s*限|"
     r"(?:提\s*出|応\s*募|募\s*集|申\s*(?:し\s*)?込\s*み?|登\s*録)"
     r"\s*(?:受\s*付\s*)?期\s*間"
 )
@@ -20,7 +20,7 @@ DATE_RE = re.compile(
     # Only allow dots and hyphens for dates with a year, not section numbers like 1.6.
     r"(?P<month>\d{1,2})\s*(?(year)[月/／.-]|[月/／])\s*(?P<day>\d{1,2})(?!\d)(?:\s*日)?"
     r"(?:\s*[（(]\s*[月火水木金土日祝](?:曜(?:日)?)?(?:[・、][月火水木金土日祝])?\s*[）)])?"
-    r"(?:\s*(?:の\s*)?(?:[（(【]\s*)?(?:(?P<noon>正午)|(?:(?P<ampm>午[前後])\s*)?"
+    r"(?:\s*(?:(?:の|まで)\s*)?(?:[（(【]\s*)?(?:(?P<noon>正午)|(?:(?P<ampm>午[前後])\s*)?"
     r"(?P<hour>\d{1,2})\s*(?P<separator>[:：時])"
     r"(?:\s*(?P<minute>\d{1,2})(?![\d年月]|[./／]\d)(?:\s*分)?|(?P<half>半))?))?"
 )
@@ -100,6 +100,8 @@ def dates_for_deadline_word(context, word, date_matches):
             r"(?:[\s、，,（(がのにをで]|まで|もって|必着|提出|応募|申し?込み?|入力|登録)*", suffix
         ):
             before = None
+    if word.group().startswith(("までに", "必着")):
+        return [before] if before else []
     if after:
         prefix = context[word.end():after.start()]
         if re.fullmatch(r"(?:[\s:：、，,はがをの日時【】()（）\[\]]|必着|厳守|翌年)*", prefix):
@@ -110,6 +112,10 @@ def dates_for_deadline_word(context, word, date_matches):
             if index + 1 < len(date_matches):
                 following = date_matches[index + 1]
                 between = context[after.end():following.start()]
+                revision = re.fullmatch(r"\s*(?:[（(]旧[）)]\s*)?(?:→|->|⇒)\s*", between)
+                suffix = context[following.end():following.end() + 16]
+                if revision and re.match(r"\s*(?:[（(]新[）)]|(?:に|へ)?(?:変更|延長|訂正))", suffix):
+                    return [following]
                 if RANGE.fullmatch(between):
                     return [following]
             if RANGE.match(context, after.end()):

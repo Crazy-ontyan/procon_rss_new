@@ -161,7 +161,7 @@ def notice_history(today):
         fields.append(("link", last["link"]))
     for field, link in fields:
         key = saved_notice_key(link, field)
-        if key[0] == today:
+        if 0 <= (today - key[0]).days <= 1:
             sent[key] = link
 
     # Validate the entire queue before expiration, de-duplication or a write.
@@ -180,7 +180,7 @@ def notice_history(today):
         if (not isinstance(date, str) or not re.fullmatch(r"\d{4}/\d{1,2}/\d{1,2}", date)
                 or tuple(map(int, date.split("/"))) != (key[0].year, key[0].month, key[0].day)):
             raise ValueError(f"{NOTICE_STATE} の {field}.date が記事URLの日付と一致しません")
-        # Reattempt only known failures on the next JST day. Never backfill old articles.
+        # Retry a failed send even if the article has left the first page.
         if key not in sent and 0 <= (today - key[0]).days <= 1:
             pending[key] = item
     return last, sent, pending
@@ -192,7 +192,14 @@ def check_latest_notice(now=None):
     failures = []
     try:
         notices = get_notices()
-        pending.update((key, item) for key, item in notices.items() if key[0] == today and key not in sent)
+        yesterday = today - dt.timedelta(days=1)
+        # Only backfill newer articles on an established installation.
+        latest_sent = max(sent, default=(yesterday, 0))
+        for key, item in notices.items():
+            date = key[0]
+            missed = last and date == yesterday and key > latest_sent
+            if (date == today or missed) and key not in sent:
+                pending[key] = item
         print(f"お知らせ一覧 {len(notices)}件、未通知 {len(pending)}件")
     except (requests.RequestException, ValueError) as error:
         failures.append(str(error))
@@ -298,11 +305,22 @@ def group_deadlines(deadlines, failed_urls):
     return grouped
 
 
-def collect_deadlines(now, source_years=None, *, previous=None):
+class MissingDocuments(ValueError):
+    """The schedule is visible but all document links have disappeared."""
+
+
+def collect_deadlines(now, source_years=None, *, previous=None, confirm_missing=False):
     deadlines = []
     failed_urls = set()
     current_years = {}
-    for source in discover_sources(now.year):
+    sources = discover_sources(now.year)
+    if len(sources) == 1 and not confirm_missing and previous:
+        if any(item["source"] != BASE_URL
+               for record in previous.values() if parse_timestamp(record["due"]) >= now
+               for item in record.get("sources", [record])):
+            raise MissingDocuments("資料リンクがすべて消失したため再確認します")
+
+    for source in sources:
         try:
             text = download_text(source)
             if source_years is not None and "text" not in source and text:
@@ -361,12 +379,18 @@ def deadline_check_due(now, state):
 def refresh_deadlines(now, state):
     records = state["deadlines"]
     try:
-        deadlines, complete = collect_deadlines(now, state.setdefault("source_years", {}), previous=records)
+        deadlines, complete = collect_deadlines(
+            now, state.setdefault("source_years", {}), previous=records,
+            confirm_missing=state.get("missing_documents") is True,
+        )
     except (requests.RequestException, ValueError) as error:
         print(f"::warning::公式ページを確認できませんでした。保存済みの締切を維持します: {error}")
+        if isinstance(error, MissingDocuments):
+            state["missing_documents"] = True
         state["last_failed_scan_at"] = now.isoformat()
         return
 
+    state.pop("missing_documents", None)
     update_deadline_history(state, deadlines, now)
     if complete:
         state["last_checked_at"] = now.isoformat()
